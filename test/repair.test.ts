@@ -419,7 +419,7 @@ test("formatWithCljfmt: invokes cljfmt fix - with stdin", async () => {
 
 test("formatWithCljfmt: whitespace-only output is applied", async () => {
   const fakeDir = mkdtempSync(path.join(tmp, "fake-cljfmt-reindent"));
-  writeFileSync(path.join(fakeDir, "cljfmt"), "#!/bin/sh\nprintf '(def x\\n  1)\\n'\n", { mode: 0o755 });
+  writeFileSync(path.join(fakeDir, "cljfmt"), "#!/bin/sh\nwhile IFS= read -r line; do :; done\nprintf '(def x\\n  1)\\n'\n", { mode: 0o755 });
   await withPath(fakeDir, async () => {
     assert.equal(await formatWithCljfmt("(def x\n1)"), "(def x\n  1)\n");
   });
@@ -427,7 +427,7 @@ test("formatWithCljfmt: whitespace-only output is applied", async () => {
 
 test("formatWithCljfmt: output that changes code is discarded", async () => {
   const fakeDir = mkdtempSync(path.join(tmp, "fake-cljfmt-out"));
-  writeFileSync(path.join(fakeDir, "cljfmt"), "#!/bin/sh\nprintf '(def x 2)\\n'\n", { mode: 0o755 });
+  writeFileSync(path.join(fakeDir, "cljfmt"), "#!/bin/sh\nwhile IFS= read -r line; do :; done\nprintf '(def x 2)\\n'\n", { mode: 0o755 });
   await withPath(fakeDir, async () => {
     // cljfmt moves whitespace; anything else is treated as a broken tool rather
     // than written over the author's code
@@ -460,9 +460,32 @@ test("formatWithCljfmt: unparseable input is reported, not written back", async 
 
 test("formatWithCljfmt: failing cljfmt fails open", async () => {
   const fakeDir = mkdtempSync(path.join(tmp, "fake-cljfmt-fail"));
-  writeFileSync(path.join(fakeDir, "cljfmt"), "#!/bin/sh\necho broken >&2\nexit 1\n", { mode: 0o755 });
+  writeFileSync(path.join(fakeDir, "cljfmt"), "#!/bin/sh\nwhile IFS= read -r line; do :; done\necho broken >&2\nexit 1\n", { mode: 0o755 });
   await withPath(fakeDir, async () => {
     assert.equal(await formatWithCljfmt("(def x 1)"), "(def x 1)");
+  });
+});
+
+test("formatWithCljfmt: cljfmt that dies before reading stdin fails open", async () => {
+  const fakeDir = mkdtempSync(path.join(tmp, "fake-cljfmt-dead"));
+  // exits before reading stdin; the write to child.stdin then fails with
+  // EPIPE, which must reject through the promise (fail open) rather than take
+  // the process down as an uncaught stream error
+  writeFileSync(path.join(fakeDir, "cljfmt"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  await withPath(fakeDir, async () => {
+    const warns: string[] = [];
+    const originalWarn = console.warn;
+    console.warn = (...args: unknown[]) => warns.push(args.join(" "));
+    try {
+      // larger than any pipe buffer (64 KiB default, 1 MiB max on Linux), so
+      // the write cannot complete before the fake dies: the EPIPE is
+      // deterministic
+      const text = "(def x 1)\n".repeat(200_000);
+      assert.equal(await formatWithCljfmt(text), text);
+    } finally {
+      console.warn = originalWarn;
+    }
+    assert.ok(warns.some((w) => /EPIPE/.test(w)), `no EPIPE in warns: ${JSON.stringify(warns)}`);
   });
 });
 

@@ -17,7 +17,7 @@ export class FakeNrepl {
       sock.on("error", () => {}); // ignore ECONNRESET/EPIPE from client disconnects
       let buf = Buffer.alloc(0);
       sock.on("data", (chunk) => {
-        buf = Buffer.concat([buf, chunk]);
+        buf = Buffer.concat([buf, typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk]);
         for (;;) {
           const parsed = readBencode(buf, 0);
           if (parsed === null) return;
