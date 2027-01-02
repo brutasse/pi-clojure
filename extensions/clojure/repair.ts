@@ -540,6 +540,9 @@ function runCljfmt(bin: string, text: string): Promise<string> {
     }, CLJFMT_TIMEOUT_MS);
     child.stdout.on("data", (chunk) => (stdout += chunk.toString()));
     child.stderr.on("data", (chunk) => (stderr += chunk.toString()));
+    // EPIPE if the child exits before reading stdin — reject so formatting fails
+    // open instead of taking down the process with an uncaught stream error.
+    child.stdin.on("error", (err) => finish(err));
     child.on("error", (err) => finish(err));
     child.on("close", (code) => {
       if (timedOut) return finish(new Error(`cljfmt timed out after ${CLJFMT_TIMEOUT_MS}ms`));
